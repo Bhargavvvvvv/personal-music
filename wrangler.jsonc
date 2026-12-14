@@ -10,6 +10,10 @@
     "binding": "ASSETS",
     "run_worker_first": ["/api/*", "/auth/*"],
   },
+  "ratelimits": [
+    { "name": "VISITOR_LIMIT", "namespace_id": "131201", "simple": { "limit": 40, "period": 60 } },
+    { "name": "NETWORK_LIMIT", "namespace_id": "131202", "simple": { "limit": 240, "period": 60 } }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

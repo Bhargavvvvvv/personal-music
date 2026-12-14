@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Song } from '../shared/music'
-import { firstMix, load, save, publicOrigin } from './client'
+import { firstMix, load, save } from './client'
 
 type Session = { order: string[]; current: string; position: number }
 function initial(songs: Song[], scope: string) {
@@ -35,15 +35,21 @@ export function usePlayer(songs: Song[], published: boolean) {
   const before = useRef<Song[]>([])
   const [likes, setLikes] = useState(() => load<string[]>(scope + 'likes', []))
   const lastWrite = useRef(0)
-  const audioRoot = published
-    ? (publicOrigin || location.origin) + '/api/public/audio/'
-    : location.origin + '/api/audio/'
+  const audioRoot = location.origin + (published ? '/api/public/start/' : '/api/audio/')
   const source = (song: Song) => audioRoot + song.id
+  // Reload before resuming an old redirect. Leave enough time for a full
+  // track after a pause, even if the browser keeps its previous media URL.
+  const openedAt = useRef(0)
+  const stale = () => published && Date.now() - openedAt.current >= 8 * 60_000
   function prepare(song: Song, pos = 0) {
-    if (audio.src !== source(song) || audio.error) audio.src = source(song)
+    if (audio.src !== source(song) || audio.error || stale()) {
+      openedAt.current = Date.now()
+      audio.src = source(song)
+    }
     audio.currentTime = pos
   }
   function play() {
+    if (stale()) prepare(s, audio.currentTime)
     setError('')
     audio.play().catch((err) => {
       if (err.name !== 'AbortError') setError('Playback failed. Check your connection and try again.')
@@ -77,8 +83,11 @@ export function usePlayer(songs: Song[], published: boolean) {
   }
   function seek(sec: number) {
     const pos = Math.max(0, Math.min(sec, s.duration))
-    if (!audio.src) prepare(s, pos)
-    else audio.currentTime = pos
+    if (!audio.src || stale() || audio.error) {
+      const resume = !audio.paused
+      prepare(s, pos)
+      if (resume) play()
+    } else audio.currentTime = pos
     setElapsed(pos)
   }
   function like() {
@@ -107,13 +116,13 @@ export function usePlayer(songs: Song[], published: boolean) {
     shuffleSet(false)
     set({ ...state, order: list })
   }
-  const latest = useRef({ toggle, previous, next, seek })
-  latest.current = { toggle, previous, next, seek }
+  const latest = useRef({ play, toggle, previous, next, seek })
+  latest.current = { play, toggle, previous, next, seek }
   useEffect(() => {
     prepare(s, state.position)
     const media = navigator.mediaSession
     if (media) {
-      media.setActionHandler('play', play)
+      media.setActionHandler('play', () => latest.current.play())
       media.setActionHandler('pause', () => audio.pause())
       media.setActionHandler('nexttrack', () => latest.current.next())
       media.setActionHandler('previoustrack', () => latest.current.previous())
@@ -186,7 +195,11 @@ export function usePlayer(songs: Song[], published: boolean) {
     }
     audio.onerror = () => {
       setPlaying(false)
-      setError('Unable to play this FLAC. Retry or refresh the library.')
+      setError(
+        published
+          ? 'Playback interrupted. Wait a minute and press play again.'
+          : 'Unable to play this FLAC. Retry or refresh the library.',
+      )
     }
     write()
     window.addEventListener('pagehide', write)

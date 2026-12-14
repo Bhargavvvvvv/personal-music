@@ -1,0 +1,6 @@
+{
+  "name": "ttpd",
+  "pages_build_output_dir": "../dist",
+  "compatibility_date": "2026-10-01",
+  "services": [{ "binding": "PLAYER", "service": "ttpd-noir" }]
+}

@@ -14,7 +14,8 @@
     "cloud:dev": "npm run build && wrangler dev",
     "deploy": "npm run build && wrangler deploy --config wrangler.production.jsonc",
     "test:playback": "node tests/playback.mjs",
-    "deploy:pages": "npm run build && wrangler pages deploy dist --project-name ttpd --branch main"
+    "deploy:pages": "npm run build && cd pages && wrangler pages deploy --branch main",
+    "test:protected": "node tests/protected.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

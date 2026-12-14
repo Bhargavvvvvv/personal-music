@@ -2,7 +2,7 @@
 
 Cloudflare Pages serves the public player. The Worker also serves the app and offers owner sign-in at `/auth/login`. Both homepages let signed-out visitors play all published songs. The Worker checks each public media request against a random publication ID and the indexed Drive version. Only the owner can sync, index files or browse the complete library. Old guest invitations are retired.
 
-Keep the Drive folder restricted and share only that folder with a dedicated Viewer service account. Cloudflare processes the stream and stores metadata, publication IDs and hashed session IDs in D1. Music stays in Drive. Anyone can save a published FLAC including its embedded metadata and cover.
+Keep the Drive folder restricted and share only that folder with a dedicated Viewer service account. Cloudflare processes the stream and stores metadata, publication IDs and hashed session IDs in D1. Music stays in Drive. Public listeners can still capture the audio, embedded metadata and cover.
 
 Use a Cloudflare personal account and a Google Cloud project with the Drive API enabled. Check the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) and [Drive API quotas](https://developers.google.com/workspace/drive/api/guides/quotas) before deployment. Public traffic consumes account quotas. Playback can stop when limits are reached.
 
@@ -32,7 +32,13 @@ In the Google Cloud project, open [Google Auth Platform](https://console.cloud.g
 
 Under Clients create a Web application OAuth client. Add the exact Worker URL followed by `/auth/callback` as an authorized redirect URI, for example `https://ttpd-noir.your-subdomain.workers.dev/auth/callback`. Save the client ID and client secret securely. If Google requires a different authorized domain, update the redirect URI to match your actual Worker hostname before using it. See [Google's sign-in guide](https://developers.google.com/identity/openid-connect/openid-connect).
 
-## 3. Supply the five Worker secrets
+## 3. Supply the Worker secrets
+
+Generate a separate signing key for public audio. Rotating it invalidates current listener cookies and signed URLs. After a rotation, reload the player to start a new session.
+
+```sh
+openssl rand -hex 32 | npx wrangler secret put STREAM_KEY --config wrangler.production.jsonc
+```
 
 In the [Cloudflare dashboard](https://dash.cloudflare.com/), select Workers & Pages, then this Worker, Settings, Variables and Secrets. Add each value as an encrypted secret and deploy the settings. Keep keys out of the repo, frontend, screenshots and chat.
 
@@ -86,11 +92,28 @@ Syncing a changed version clears publication for that track. A removed file leav
 
 ## 6. Deploy the public address
 
-This project uses [ttpd.pages.dev](https://ttpd.pages.dev/) and [the Worker](https://ttpd-noir.b31461668.workers.dev/). For a different installation, create a Pages project in Cloudflare. Match its project name in the `deploy:pages` script and its exact HTTPS origin in `worker/index.ts`. Set the Worker origin in `src/client.ts` and `public/_headers`. Keep credentials on the Worker only.
+This project uses [ttpd.pages.dev](https://ttpd.pages.dev/) and [the Worker](https://ttpd-noir.b31461668.workers.dev/). Set the project name and the Worker service in `pages/wrangler.jsonc`. Match the production hostname in `pages/functions/api/public/[[path]].ts`. Only the production Pages hostname serves the public API. The Pages Function uses a service binding so browser requests stay on the same origin. Credentials stay on the Worker.
+
+When upgrading an existing deployment, copy the `ratelimits` section from `wrangler.jsonc` into the ignored production configuration. Use namespace numbers unique to this app in your account.
 
 ```sh
 npm run deploy
 npm run deploy:pages
 ```
 
-The Pages command uses a static upload of `dist`. Wrangler may log that it ignores the Worker configuration during the Pages upload. Test both sites in a private window. Check that the library only lists published tracks, covers load, playback and seeking work, and sync is unavailable. The two sites keep separate browser favourites and playback positions.
+## 7. Check public listening
+
+The catalog sets a signed, first-party, HttpOnly session cookie. Native audio requests start a 15-minute signed URL bound to that cookie, origin and track. The player renews it proactively on resume or seek after eight minutes. The Worker returns up to 4 MiB of unchanged FLAC data per range request, with a second segment required even for small files. Owner playback uses the separate authenticated API.
+
+Public playback requires cookies and browser fetch metadata. The Worker checks same-origin requests, blocks outside embeds and rejects ordinary document navigations to media URLs. The session, signatures and range checks discourage casual copying. A listener who controls their browser can still save or reconstruct the bytes.
+
+Cloudflare applies approximate limits at each location. Each listener gets 40 requests per minute for each of audio ranges, starts and artwork. Catalog requests are limited to 40 per minute per IP, with an overall 240 public requests per minute per IP. A 429 response asks the browser to retry after one minute. Shared networks can hit these thresholds. See [rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) and [Pages Functions usage](https://developers.cloudflare.com/pages/functions/pricing/). More segments increase request counts. Drive and Cloudflare quotas still apply.
+
+Test both sites in a private window. Check that the library only lists published tracks, covers load, playback and seeking work, and sync is unavailable. The sites keep separate browser favourites, playback positions and cookies.
+
+With the matching Playwright browser binaries installed, run the signed-out checks on both production sites. Set `PLAYER_URL` to target one site. These tests use network data and consume a small amount of quota.
+
+```sh
+npm run test:protected
+WEBKIT=1 npm run test:protected
+```

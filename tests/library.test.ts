@@ -108,6 +108,9 @@ test('owner-only sign-in, nested Drive indexing, range playback, cover, resync a
   })
   const env: Env = {
     DB: database(),
+    STREAM_KEY: 'test-only',
+    VISITOR_LIMIT: { limit: async () => ({ success: true }) },
+    NETWORK_LIMIT: { limit: async () => ({ success: true }) },
     OWNER_EMAIL: 'owner@example.test',
     GOOGLE_CLIENT_ID: 'test',
     GOOGLE_CLIENT_SECRET: 'fake',
@@ -142,6 +145,8 @@ test('owner-only sign-in, nested Drive indexing, range playback, cover, resync a
     assert.equal(u.pathname, '/drive/v3/files/unique')
     if (u.searchParams.has('fields')) return Response.json({ version, trashed: false })
     if (++downloadAttempts === 1) return new Response(null, { status: 500 })
+    if (downloadAttempts === 2)
+      return Response.json({ error: { errors: [{ reason: 'userRateLimitExceeded' }] } }, { status: 403 })
     const r = byteRange(headers.get('Range'), bytes.length)!
     return new Response(bytes.slice(r.start, r.end + 1), {
       status: 206,
@@ -197,14 +202,17 @@ test('owner-only sign-in, nested Drive indexing, range playback, cover, resync a
   assert.deepEqual([...new Uint8Array(await art.arrayBuffer())], [255, 216, 255, 217])
   assert.equal((await request('/api/audio/unique', 'GET', { Range: 'bytes=90000-' })).status, 416)
   assert.deepEqual((await (await request('/api/sync', 'POST')).json()).pending, [])
-  const visitor = { Cookie: '', Origin: 'https://ttpd.pages.dev' }
+  const visitor = { Cookie: '', Origin: origin, 'Sec-Fetch-Site': 'same-origin' }
   const browse = (path: string) => request(path, 'GET', visitor)
   assert.deepEqual((await (await browse('/api/player')).json()).songs, [])
   assert.equal((await browse('/api/public/audio/unique')).status, 404)
   const publicId = 'a'.repeat(32)
   await env.DB.prepare("UPDATE tracks SET public_id=? WHERE id='unique'").bind(publicId).run()
   const published = await browse('/api/public/library')
-  assert.equal(published.headers.get('Access-Control-Allow-Origin'), visitor.Origin)
+  assert.equal(published.headers.get('Access-Control-Allow-Origin'), null)
+  const sessionCookie = published.headers.get('Set-Cookie')!
+  assert.match(sessionCookie, /HttpOnly; SameSite=Strict/)
+  visitor.Cookie = sessionCookie.split(';')[0]
   const visible = await published.json()
   assert.equal(visible.source, 'public')
   assert.equal(visible.songs[0].id, publicId)
@@ -216,21 +224,54 @@ test('owner-only sign-in, nested Drive indexing, range playback, cover, resync a
   assert.equal((await request('/api/index/unique', 'POST', visitor)).status, 401)
   const path = '/api/public/audio/' + publicId
   assert.equal((await request(path, 'POST', visitor)).status, 404)
-  assert.equal((await browse('/api/public/audio/' + 'b'.repeat(32))).status, 404)
-  const sample = await request(path, 'GET', { ...visitor, Range: 'bytes=0-3' })
+  const player = { ...visitor, 'Sec-Fetch-Dest': 'audio', Range: 'bytes=0-3' }
+  const start = '/api/public/start/' + publicId
+  assert.equal((await request(path, 'GET', player)).status, 403)
+  assert.equal((await request(start, 'GET', { ...player, Cookie: '' })).status, 403)
+  assert.equal((await request(start, 'GET', { ...player, 'Sec-Fetch-Site': 'cross-site' })).status, 403)
+  assert.equal((await request(start, 'GET', { ...player, Origin: 'https://other.example' })).status, 403)
+  assert.equal((await request(start, 'GET', { ...player, 'Sec-Fetch-Dest': 'document' })).status, 403)
+  assert.equal((await request('/api/public/library', 'GET', { ...visitor, 'X-TTPD': '' })).status, 403)
+  const response = await request(start, 'GET', player)
+  assert.equal(response.status, 302)
+  const signed = response.headers.get('location')!
+  assert.ok(signed.startsWith(path + '?'))
+  const sample = await request(signed, 'GET', player)
   assert.equal(sample.status, 206)
   assert.equal(await sample.text(), 'fLaC')
-  assert.equal((await browse(visible.songs[0].cover)).headers.get('Content-Type'), 'image/jpeg')
-  assert.equal(
-    (await request(path, 'HEAD', visitor)).headers.get('Content-Length'),
-    String(bytes.length),
+  const cover = await request(visible.songs[0].cover, 'GET', { ...visitor, 'Sec-Fetch-Dest': 'image' })
+  assert.equal(cover.headers.get('Content-Type'), 'image/jpeg')
+  const other = await request('/api/public/library', 'GET', { ...visitor, Cookie: '' })
+  const otherCookie = other.headers.get('Set-Cookie')!.split(';')[0]
+  assert.equal((await request(signed, 'GET', { ...player, Cookie: otherCookie })).status, 403)
+  assert.equal((await request(signed.replace(publicId, 'b'.repeat(32)), 'GET', player)).status, 403)
+  assert.equal((await request(signed + 'x', 'GET', player)).status, 403)
+  const clock = t.mock.method(
+    Date,
+    'now',
+    () => Number(new URL(origin + signed).searchParams.get('expires')) * 1000,
   )
+  assert.equal((await request(signed, 'GET', player)).status, 403)
+  clock.mock.restore()
+  assert.equal((await request(signed, 'GET', { ...visitor, 'Sec-Fetch-Dest': 'audio' })).status, 416)
+  const first = await request(signed, 'GET', { ...player, Range: 'bytes=0-' })
+  const chunk = Buffer.from(await first.arrayBuffer())
+  assert.equal(chunk.length, Math.ceil(bytes.length / 2))
+  const second = await request(signed, 'GET', { ...player, Range: 'bytes=' + chunk.length + '-' })
+  assert.deepEqual(Buffer.concat([chunk, Buffer.from(await second.arrayBuffer())]), bytes)
+  for (const limiter of [env.VISITOR_LIMIT, env.NETWORK_LIMIT]) {
+    const block = t.mock.method(limiter, 'limit', async () => ({ success: false }))
+    const denied = await request(signed, 'GET', player)
+    assert.equal(denied.status, 429)
+    assert.equal(denied.headers.get('Retry-After'), '60')
+    block.mock.restore()
+  }
   version = '2'
-  assert.equal((await browse(path)).status, 404)
+  assert.equal((await request(signed, 'GET', player)).status, 404)
   assert.deepEqual((await (await request('/api/sync', 'POST')).json()).pending, ['unique'])
   assert.equal((await request('/api/index/unique', 'POST')).status, 200)
   assert.deepEqual((await (await browse('/api/public/library')).json()).songs, [])
-  assert.equal((await browse(path)).status, 404)
+  assert.equal((await request(signed, 'GET', player)).status, 404)
   removed = true
   assert.equal((await request('/api/sync', 'POST')).status, 200)
   assert.equal((await request('/api/audio/unique')).status, 404)

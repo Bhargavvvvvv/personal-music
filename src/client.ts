@@ -1,6 +1,5 @@
 import type { Library, Song } from '../shared/music'
 export const pages = location.hostname.endsWith('.pages.dev')
-export const publicOrigin = pages ? 'https://ttpd-noir.b31461668.workers.dev' : ''
 
 async function request<T>(path: string, post = false): Promise<T> {
   const res = await fetch('/api/' + path, { method: post ? 'POST' : 'GET', headers: { 'X-TTPD': '1' } })
@@ -11,13 +10,7 @@ async function request<T>(path: string, post = false): Promise<T> {
   return res.json()
 }
 export async function sync(refresh: boolean, status: (msg: string) => void) {
-  if (pages || location.search === '?preview') {
-    const res = await fetch(publicOrigin + '/api/public/library', { credentials: 'omit' })
-    if (!res.ok) throw new Error('Could not load the music. Please try again.')
-    const data: Library = await res.json()
-    for (const song of data.songs) if (song.cover) song.cover = publicOrigin + song.cover
-    return data
-  }
+  if (pages || location.search === '?preview') return request<Library>('public/library')
   let data = await request<Library>(refresh ? 'sync' : 'player', refresh)
   if (data.pending.length) {
     const queue = data.pending.slice()

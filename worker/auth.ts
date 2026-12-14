@@ -1,6 +1,10 @@
 import type { D1Database } from '@cloudflare/workers-types'
 
+type Limiter = { limit(options: { key: string }): Promise<{ success: boolean }> }
 export type Env = {
+  STREAM_KEY: string
+  VISITOR_LIMIT: Limiter
+  NETWORK_LIMIT: Limiter
   DB: D1Database
   OWNER_EMAIL: string
   GOOGLE_CLIENT_ID: string
@@ -17,8 +21,8 @@ export const base64 = (b: ArrayBuffer) =>
     .replace(/=+$/, '')
 const hash = async (value: string) =>
   base64(await crypto.subtle.digest('SHA-256', encoder.encode(value)))
-const random = () => base64(crypto.getRandomValues(new Uint8Array(32)).buffer)
-const get = (r: Request, k: string) =>
+export const random = () => base64(crypto.getRandomValues(new Uint8Array(32)).buffer)
+export const get = (r: Request, k: string) =>
   r.headers
     .get('Cookie')
     ?.split(/;\s*/)

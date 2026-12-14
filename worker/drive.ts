@@ -61,19 +61,36 @@ async function getToken(env: Env) {
   return cached.token
 }
 async function drive(env: Env, path: string, range?: string) {
-  const headers = new Headers({ Authorization: 'Bearer ' + (await getToken(env)) })
-  if (range) headers.set('Range', range)
   // Retry only transient failures, before sending any bytes to the player.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch('https://www.googleapis.com/drive/v3/files' + path, { headers })
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt)
+      await new Promise((resolve) => setTimeout(resolve, 750 * 2 ** (attempt - 1) + Math.random() * 300))
+    const headers = new Headers({ Authorization: 'Bearer ' + (await getToken(env)) })
+    if (range) headers.set('Range', range)
+    let res: Response
+    try {
+      res = await fetch('https://www.googleapis.com/drive/v3/files' + path, { headers })
+    } catch (error) {
+      if (error instanceof TypeError) continue
+      throw error
+    }
     if (res.ok) return res
-    await res.body?.cancel()
-    if (res.status === 429 || res.status >= 500) {
-      if (attempt === 2) break
-      await new Promise((resolve) => setTimeout(resolve, 750 * 2 ** attempt + Math.random() * 250))
+    if (res.status === 403) {
+      const details = (await res.json().catch(() => null)) as {
+        error?: { errors?: { reason: string }[] }
+      } | null
+      if (
+        details?.error?.errors?.some(
+          ({ reason }) => reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded',
+        )
+      )
+        continue
+    } else await res.body?.cancel()
+    if (res.status === 429 || res.status >= 500) continue
+    if (res.status === 401 && attempt === 0) {
+      cached = undefined
       continue
     }
-    if (res.status === 401) cached = undefined
     throw new ServiceError(
       'Drive request failed (' + res.status + '). Check folder sharing and sync again.',
     )
@@ -208,14 +225,19 @@ export async function indexFile(env: Env, file: FileRow) {
     .bind(metadata ? JSON.stringify(metadata) : null, metadata ? 0 : 1, file.id, file.version)
     .run()
 }
-export async function media(env: Env, file: FileRow, request: Request, art: boolean) {
+export async function media(env: Env, file: FileRow, request: Request, art: boolean, segment = false) {
   const pic = art && file.metadata ? (JSON.parse(file.metadata) as Metadata).picture : null
   if (art && !pic) return new Response(null, { status: 404 })
   const size = pic?.length ?? file.size,
     offset = pic?.offset ?? 0
   const span = byteRange(request.headers.get('Range'), size)
   if (!span) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + size } })
-  const { status, start, end } = span
+  const { start } = span
+  // Native players request the next range using the total in Content-Range.
+  // Never send an entire public file, even if it is smaller than one segment.
+  const length = Math.min(4 * 1024 * 1024, Math.ceil(size / 2))
+  const end = segment ? Math.min(span.end, start + length - 1) : span.end
+  const status = segment ? 206 : span.status
   const headers = new Headers({
     'Content-Type': pic?.type ?? 'audio/flac',
     'Accept-Ranges': 'bytes',

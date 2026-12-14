@@ -32,7 +32,7 @@ Open [the local player](http://127.0.0.1:4313). The local server listens on this
 
 ## Host it while the computer is off
 
-See [Cloud setup](DEPLOY.md). Cloudflare Pages hosts the public player. The Worker serves the same player, streams published audio from a restricted Google Drive folder and handles owner sign-in. D1 stores the index, publication IDs and owner sessions. New uploads stay private until published. Anyone can save copies of public audio. Pushing this repository does not publish the app.
+See [Cloud setup](DEPLOY.md). Cloudflare Pages hosts the public player. The Worker serves the same player, streams published audio from a restricted Google Drive folder and handles owner sign-in. D1 stores the index, publication IDs and owner sessions. New uploads stay private until published. Public playback uses an anonymous first-party cookie, expiring signed URLs and bounded FLAC ranges. Rate limits and hotlink checks deter casual copying. Public listeners can still capture the audio. Pushing this repository does not publish the app.
 
 ## Checks
 

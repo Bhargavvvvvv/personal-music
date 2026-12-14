@@ -1,28 +1,11 @@
+import { stream } from './stream'
 import { auth, logout, session, type Env } from './auth'
-import {
-  fileFor,
-  indexFile,
-  library,
-  media,
-  publicLibrary,
-  publishedFile,
-  scan,
-  ServiceError,
-} from './drive'
+import { fileFor, indexFile, library, media, scan, ServiceError } from './drive'
 function json(value: unknown, status = 200) {
   return Response.json(value, {
     status,
     headers: { 'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': 'same-origin' },
   })
-}
-async function publicResponse(req: Request, env: Env, path: string) {
-  if (path === '/api/public/library' && req.method === 'GET') return json(await publicLibrary(env))
-  const match = /^\/api\/public\/(art|audio)\/([a-f0-9]{32})$/.exec(path)
-  if (match && (req.method === 'GET' || req.method === 'HEAD')) {
-    const file = await publishedFile(env, match[2])
-    if (file) return media(env, file, req, match[1] === 'art')
-  }
-  return json({ error: 'Not found.' }, 404)
 }
 export default {
   async fetch(req: Request, env: Env) {
@@ -37,16 +20,11 @@ export default {
         !env.DRIVE_SERVICE_ACCOUNT
       )
         return json({ error: 'Private cloud setup is incomplete. Check the Worker bindings.' }, 503)
-      if (pathname.startsWith('/api/public/')) {
-        const res = await publicResponse(req, env, pathname)
-        res.headers.set('Access-Control-Allow-Origin', 'https://ttpd.pages.dev')
-        res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
-        return res
-      }
+      if (pathname.startsWith('/api/public/')) return await stream(req, env)
       if (pathname.startsWith('/auth/') && req.method === 'GET') return await auth(req, env)
       const key = await session(req, env)
       if (pathname === '/api/player' && req.method === 'GET')
-        return json(key ? await library(env) : await publicLibrary(env))
+        return key ? json(await library(env)) : await stream(req, env)
       if (!key) return json({ error: 'Please sign in.' }, 401)
       const post = req.method === 'POST'
       if (post && (req.headers.get('Origin') !== origin || req.headers.get('X-TTPD') !== '1'))
