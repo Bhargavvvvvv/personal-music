@@ -13,12 +13,15 @@ export type Metadata = {
   channels: number
   picture?: Picture
 }
-export type Song = Omit<Metadata, 'picture'> & { id: string; cover: string | null }
+export type Song = Omit<Metadata, 'picture'> & {
+  id: string
+  cover: string | null
+  intro?: number
+}
 export type Library = {
-  guest?: boolean
   songs: Song[]
   skipped: number
-  source: 'local' | 'drive'
+  source: 'local' | 'drive' | 'public'
   pending: string[]
 }
 export type Indexed = { id: string; meta: Metadata; version: string }
@@ -28,6 +31,8 @@ export function catalog(
   skipped = 0,
   pending: string[] = [],
 ): Library {
+  const opening = ['Fortnight', 'cardigan', 'willow', 'Style', 'Opalite']
+  const artPath = source === 'public' ? '/api/public/art/' : '/api/art/'
   const covers = new Map<string, string>()
   const key = (m: Metadata) => JSON.stringify([m.albumArtist, m.album])
   const cmp = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare
@@ -41,13 +46,16 @@ export function catalog(
   )
   for (const { id, meta, version } of items)
     if (meta.picture && !covers.has(key(meta)))
-      covers.set(key(meta), '/api/art/' + id + '?v=' + encodeURIComponent(version))
+      covers.set(key(meta), artPath + id + '?v=' + encodeURIComponent(version))
   return {
     source,
     skipped,
     pending,
     songs: items.map(({ id, meta: { picture, ...meta } }) => ({
       ...meta,
+      ...(meta.albumArtist === 'Taylor Swift' && opening.includes(meta.title)
+        ? { intro: opening.indexOf(meta.title) }
+        : {}),
       id,
       cover: covers.get(key(meta)) ?? null,
     })),

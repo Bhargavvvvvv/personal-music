@@ -1,8 +1,9 @@
 import type { Library, Song } from '../shared/music'
-export class SignIn extends Error {}
-export async function request<T>(path: string, post = false): Promise<T> {
+export const pages = location.hostname.endsWith('.pages.dev')
+export const publicOrigin = pages ? 'https://ttpd-noir.b31461668.workers.dev' : ''
+
+async function request<T>(path: string, post = false): Promise<T> {
   const res = await fetch('/api/' + path, { method: post ? 'POST' : 'GET', headers: { 'X-TTPD': '1' } })
-  if (res.status === 401) throw new SignIn()
   if (!res.ok) {
     const msg = await res.json().catch(() => null)
     throw new Error(msg?.error || 'Could not reach your library. Please try again.')
@@ -10,7 +11,14 @@ export async function request<T>(path: string, post = false): Promise<T> {
   return res.json()
 }
 export async function sync(refresh: boolean, status: (msg: string) => void) {
-  let data = await request<Library>(refresh ? 'sync' : 'library', refresh)
+  if (pages || location.search === '?preview') {
+    const res = await fetch(publicOrigin + '/api/public/library', { credentials: 'omit' })
+    if (!res.ok) throw new Error('Could not load the music. Please try again.')
+    const data: Library = await res.json()
+    for (const song of data.songs) if (song.cover) song.cover = publicOrigin + song.cover
+    return data
+  }
+  let data = await request<Library>(refresh ? 'sync' : 'player', refresh)
   if (data.pending.length) {
     const queue = data.pending.slice()
     let done = 0
@@ -47,24 +55,6 @@ export function load<T>(key: string, fallback: T): T {
 }
 export const albumId = (s: Song) => JSON.stringify([s.albumArtist, s.album])
 export function firstMix(songs: Song[]) {
-  // Open the approved preview sequence only if those songs exist.
-  const featured = ['Fortnight', 'cardigan', 'willow', 'Style', 'Opalite'].flatMap((title) => {
-    const track = songs.find((s) => s.title === title && s.albumArtist === 'Taylor Swift')
-    return track ? [track] : []
-  })
-  return featured.concat(songs.filter((song) => !featured.includes(song)))
-}
-
-export class InvalidInvitation extends Error {}
-export async function acceptLink() {
-  if (!location.hash.startsWith('#listen=')) return
-  const token = location.hash.slice(8)
-  if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) throw new InvalidInvitation()
-  const result = await fetch('/api/listen', {
-    method: 'POST',
-    headers: { 'X-TTPD': '1', 'X-Listening-Link': token },
-  })
-  if (result.status === 403) throw new InvalidInvitation()
-  if (!result.ok) throw Error('Could not open this listening link. Please try again.')
-  history.replaceState(null, '', '/')
+  const featured = songs.filter((t) => t.intro !== undefined).sort((a, b) => a.intro! - b.intro!)
+  return [...featured, ...songs.filter((t) => t.intro === undefined)]
 }

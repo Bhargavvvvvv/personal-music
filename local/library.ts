@@ -72,7 +72,7 @@ export async function api(req: IncomingMessage, res: ServerResponse) {
   )
     return fail(403)
   if (
-    (path === '/api/library' && req.method === 'GET') ||
+    ((path === '/api/library' || path === '/api/player') && req.method === 'GET') ||
     (path === '/api/sync' && req.method === 'POST')
   ) {
     if (req.method === 'POST' && !req.headers['x-ttpd']) return fail(403)

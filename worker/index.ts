@@ -1,11 +1,28 @@
-import { join, listener, manage } from './listening'
 import { auth, logout, session, type Env } from './auth'
-import { fileFor, indexFile, library, media, scan, ServiceError } from './drive'
+import {
+  fileFor,
+  indexFile,
+  library,
+  media,
+  publicLibrary,
+  publishedFile,
+  scan,
+  ServiceError,
+} from './drive'
 function json(value: unknown, status = 200) {
   return Response.json(value, {
     status,
     headers: { 'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': 'same-origin' },
   })
+}
+async function publicResponse(req: Request, env: Env, path: string) {
+  if (path === '/api/public/library' && req.method === 'GET') return json(await publicLibrary(env))
+  const match = /^\/api\/public\/(art|audio)\/([a-f0-9]{32})$/.exec(path)
+  if (match && (req.method === 'GET' || req.method === 'HEAD')) {
+    const file = await publishedFile(env, match[2])
+    if (file) return media(env, file, req, match[1] === 'art')
+  }
+  return json({ error: 'Not found.' }, 404)
 }
 export default {
   async fetch(req: Request, env: Env) {
@@ -20,34 +37,26 @@ export default {
         !env.DRIVE_SERVICE_ACCOUNT
       )
         return json({ error: 'Private cloud setup is incomplete. Check the Worker bindings.' }, 503)
+      if (pathname.startsWith('/api/public/')) {
+        const res = await publicResponse(req, env, pathname)
+        res.headers.set('Access-Control-Allow-Origin', 'https://ttpd.pages.dev')
+        res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
+        return res
+      }
       if (pathname.startsWith('/auth/') && req.method === 'GET') return await auth(req, env)
+      const key = await session(req, env)
+      if (pathname === '/api/player' && req.method === 'GET')
+        return json(key ? await library(env) : await publicLibrary(env))
+      if (!key) return json({ error: 'Please sign in.' }, 401)
       const post = req.method === 'POST'
       if (post && (req.headers.get('Origin') !== origin || req.headers.get('X-TTPD') !== '1'))
         return json({ error: 'Request blocked.' }, 403)
-      const key = await session(req, env)
-      if (post && pathname === '/api/listen')
-        return key ? new Response(null, { status: 204 }) : await join(req, env)
       if (post && pathname === '/api/logout') return await logout(key, env)
-      if (!key) {
-        if (!(await listener(req, env))) return json({ error: 'Please sign in.' }, 401)
-        const readOnly =
-          (req.method === 'GET' && pathname === '/api/library') ||
-          (['GET', 'HEAD'].includes(req.method) && /^\/api\/(audio|art)\/[a-zA-Z0-9_-]+$/.test(pathname))
-        if (!readOnly) return json({ error: 'Owner access required.' }, 403)
-      }
-      if (key) {
-        if (req.method === 'GET' && pathname === '/api/sharing') return await manage(env, 'status')
-        if (post && pathname === '/api/sharing/enable') return await manage(env, 'enable')
-        if (post && pathname === '/api/sharing/revoke') return await manage(env, 'revoke')
-      }
       if (post && pathname === '/api/sync') {
         await scan(env)
         return json(await library(env))
       }
-      if (req.method === 'GET' && pathname === '/api/library') {
-        const data = await library(env)
-        return json(key ? data : { ...data, guest: true, pending: [], skipped: 0 })
-      }
+      if (req.method === 'GET' && pathname === '/api/library') return json(await library(env))
       const match = /^\/api\/(art|audio|index)\/([a-zA-Z0-9_-]+)$/.exec(pathname)
       if (match) {
         const [, op, id] = match

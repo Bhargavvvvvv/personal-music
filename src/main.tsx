@@ -1,9 +1,7 @@
-import { Sharing } from './Sharing'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AudioLines,
-  Link2,
   ChevronRight,
   ChevronLeft,
   Heart,
@@ -24,14 +22,14 @@ import {
   LogOut,
 } from 'lucide-react'
 import type { Library, Song } from '../shared/music'
-import { time, load, save, albumId, sync, SignIn, acceptLink, InvalidInvitation } from './client'
+import { time, load, save, albumId, sync, pages } from './client'
 import { usePlayer } from './player'
 import { curve } from './curve'
 import '@fontsource/libre-caslon-display/latin-400.css'
 import './noir.css'
 import './layout.css'
 
-type Panel = 'Listening link' | 'Search' | 'Library' | 'Play queue'
+type Panel = 'Search' | 'Library' | 'Play queue'
 type Tab = 'Albums' | 'Songs' | 'Favourites'
 function Icon({
   label,
@@ -105,12 +103,11 @@ function Player({
   notice: string
 }) {
   const { songs } = data
-  const owner = data.source === 'drive' && !data.guest
-  const p = usePlayer(songs)
+  const published = data.source === 'public'
+  const p = usePlayer(songs, published)
   const { s } = p
   const [vinyl, setVinyl] = useState(() => load('vinyl', true))
   const [panel, setPanel] = useState<Panel | null>(null)
-  const sharing = panel === 'Listening link' && owner
   const [query, search] = useState(''),
     [tab, setTab] = useState<Tab>('Albums'),
     [album, setAlbum] = useState('')
@@ -196,11 +193,6 @@ function Player({
       <header>
         <Brand />
         <nav aria-label="Music">
-          {owner && (
-            <Icon label="Listening link" click={() => open('Listening link')}>
-              <Link2 />
-            </Icon>
-          )}
           <Icon label="Search" click={() => open('Search')}>
             <Search />
           </Icon>
@@ -333,7 +325,7 @@ function Player({
           if (e.target === dialog.current) close()
         }}
       >
-        <div className={sharing ? 'sheet share-sheet' : 'sheet'}>
+        <div className="sheet">
           <div className="panel-top">
             {album && (
               <Icon label="Back to albums" click={() => setAlbum('')}>
@@ -341,7 +333,7 @@ function Player({
               </Icon>
             )}
             <span>{title}</span>
-            {panel === 'Library' && !album && !data.guest && (
+            {panel === 'Library' && !album && !published && (
               <Icon
                 label="Sync library"
                 click={() => {
@@ -356,94 +348,91 @@ function Player({
               <X />
             </Icon>
           </div>
-          {sharing ? (
-            <div className="scroll">
-              <Sharing />
+          {panel === 'Search' && (
+            <input
+              className="query"
+              type="search"
+              placeholder="Search songs, albums and artists"
+              aria-label="Search music"
+              value={query}
+              onChange={(e) => search(e.currentTarget.value)}
+            />
+          )}
+          {panel === 'Library' && !album && (
+            <div className="tabs">
+              {(['Albums', 'Songs', 'Favourites'] as Tab[]).map((t) => (
+                <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
+                  {t}
+                </button>
+              ))}
             </div>
-          ) : (
-            <>
-              {panel === 'Search' && (
-                <input
-                  className="query"
-                  type="search"
-                  placeholder="Search songs, albums and artists"
-                  aria-label="Search music"
-                  value={query}
-                  onChange={(e) => search(e.currentTarget.value)}
-                />
-              )}
-              {panel === 'Library' && !album && (
-                <div className="tabs">
-                  {(['Albums', 'Songs', 'Favourites'] as Tab[]).map((t) => (
-                    <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
-                      {t}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {panel === 'Library' && notice && (
-                <div className="note" role="status">
-                  {notice}
-                </div>
-              )}
-              <div className="scroll">
-                {panel === 'Library' && tab === 'Albums' && !album ? (
-                  <div className="albums">
-                    {albums.map((t) => (
-                      <button key={albumId(t)} className="tile" onClick={() => setAlbum(albumId(t))}>
-                        <Cover song={t} tile />
-                        <span>{t.album}</span>
-                        <small>
-                          {t.albumArtist}
-                          {t.year ? ' · ' + t.year : ''}
-                        </small>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <>
-                    {album && !!list.length && (
-                      <button
-                        className="album-action"
-                        onClick={() => {
-                          p.select(list[0], list)
-                          close()
-                        }}
-                      >
-                        <Play />
-                        Play album
-                      </button>
-                    )}
-                    {panel && list.map((t) => row(t))}
-                    {!list.length && (
-                      <p>
-                        {tab === 'Favourites' && panel === 'Library'
-                          ? 'Tap the heart on a song to save it here.'
-                          : 'No matching songs.'}
-                      </p>
-                    )}
-                  </>
-                )}
+          )}
+          {panel === 'Library' && notice && (
+            <div className="note" role="status">
+              {notice}
+            </div>
+          )}
+          <div className="scroll">
+            {panel === 'Library' && tab === 'Albums' && !album ? (
+              <div className="albums">
+                {albums.map((t) => (
+                  <button key={albumId(t)} className="tile" onClick={() => setAlbum(albumId(t))}>
+                    <Cover song={t} tile />
+                    <span>{t.album}</span>
+                    <small>
+                      {t.albumArtist}
+                      {t.year ? ' · ' + t.year : ''}
+                    </small>
+                  </button>
+                ))}
               </div>
-              <div className="note bottom">
-                <span>
-                  {panel === 'Library' && !album
-                    ? albums.length +
-                      ' albums · ' +
-                      songs.length +
-                      ' songs · ' +
-                      (data.guest ? 'Guest' : data.source === 'drive' ? 'Google Drive' : 'Local files')
-                    : list.length + ' tracks'}
-                  {queued ? ' · Queued next' : ''}
-                </span>
-                {data.source === 'drive' && (
-                  <button onClick={signOut}>
-                    <LogOut /> {data.guest ? 'Leave' : 'Sign out'}
+            ) : (
+              <>
+                {album && !!list.length && (
+                  <button
+                    className="album-action"
+                    onClick={() => {
+                      p.select(list[0], list)
+                      close()
+                    }}
+                  >
+                    <Play />
+                    Play album
                   </button>
                 )}
-              </div>
-            </>
-          )}
+                {panel && list.map((t) => row(t))}
+                {!list.length && (
+                  <p>
+                    {tab === 'Favourites' && panel === 'Library'
+                      ? 'Tap the heart on a song to save it here.'
+                      : 'No matching songs.'}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+          <div className="note bottom">
+            <span>
+              {panel === 'Library' && !album
+                ? albums.length +
+                  ' albums · ' +
+                  songs.length +
+                  ' songs · ' +
+                  (published ? 'Lossless' : data.source === 'drive' ? 'Google Drive' : 'Local files')
+                : list.length + ' tracks'}
+              {queued ? ' · Queued next' : ''}
+            </span>
+            {published && !pages && (
+              <a href="/auth/login" className="owner-link">
+                Owner sign-in
+              </a>
+            )}
+            {data.source === 'drive' && (
+              <button onClick={signOut}>
+                <LogOut /> Sign out
+              </button>
+            )}
+          </div>
         </div>
       </dialog>
     </div>
@@ -459,80 +448,68 @@ async function signOut() {
 }
 function App() {
   const [data, setData] = useState<Library>(),
-    [notice, setNotice] = useState('Opening your library…'),
-    [busy, setBusy] = useState(true),
-    [login, setLogin] = useState(false)
-  const [invalid, setInvalid] = useState(false)
+    [notice, setNotice] = useState('Opening the library…'),
+    [busy, setBusy] = useState(true)
   const [revision, rev] = useState(0)
   async function refresh(update = false) {
     setBusy(true)
-    setNotice(update ? 'Syncing library…' : 'Opening your library…')
+    setNotice(update ? 'Syncing library…' : 'Opening the library…')
     try {
-      await acceptLink()
       const next = await sync(update, setNotice)
       setData(next)
       setNotice(
         next.skipped
           ? next.skipped + ' files or folders could not be read.'
-          : next.songs.length
-            ? update
-              ? 'Your library is up to date.'
-              : ''
-            : next.guest
-              ? 'No music is available yet.'
+          : next.source === 'public'
+            ? !next.songs.length
+              ? 'No public tracks yet.'
+              : location.search.includes('denied')
+                ? 'Owner sign-in failed.'
+                : ''
+            : next.songs.length
+              ? update
+                ? 'Your library is up to date.'
+                : ''
               : next.source === 'drive'
                 ? 'Sync your shared Music folder to begin.'
                 : 'Choose your FLAC folders in music.local.json, then sync.',
       )
       if (update && JSON.stringify(data?.songs) !== JSON.stringify(next.songs)) rev((n) => n + 1)
     } catch (err) {
-      if (err instanceof InvalidInvitation) {
-        setInvalid(true)
-        setLogin(true)
-      } else if (err instanceof SignIn) setLogin(true)
-      else setNotice(err instanceof Error ? err.message : 'Library unavailable.')
+      setNotice(err instanceof Error ? err.message : 'Library unavailable.')
     } finally {
       setBusy(false)
     }
   }
   useEffect(() => {
+    if (location.hash.startsWith('#listen='))
+      history.replaceState(null, '', location.pathname + location.search)
     void refresh()
-    // Opening a new invitation in an existing tab can be a same-document navigation.
-    const rejoin = () => {
-      if (location.hash.startsWith('#listen=')) location.reload()
-    }
-    window.addEventListener('hashchange', rejoin)
-    return () => window.removeEventListener('hashchange', rejoin)
   }, [])
-  if (!login && data?.songs.length)
+  if (data?.songs.length)
     return (
-      <Player key={revision} data={data} busy={busy} refresh={() => refresh(true)} notice={notice} />
+      <Player
+        key={data.source + revision}
+        data={data}
+        busy={busy}
+        refresh={() => refresh(true)}
+        notice={notice}
+      />
     )
   return (
     <div id="noir-player" className="gate">
       <div className="shade" />
       <Brand />
-      {login ? (
-        <>
-          {invalid && (
-            <p>This listening link is invalid or has been turned off. Ask the owner for a new one.</p>
-          )}
-          {location.search.includes('denied') && <p>Sign-in failed. Use the owner account.</p>}
-          <a href="/auth/login">Sign in with Google</a>
-        </>
-      ) : (
-        <>
-          <p role="status">{notice}</p>
-          {!busy && !data?.guest && (
-            <button
-              className="album-action"
-              onClick={() => refresh(!location.hash.startsWith('#listen='))}
-            >
-              <RefreshCw />
-              {location.hash.startsWith('#listen=') ? 'Retry' : 'Sync library'}
-            </button>
-          )}
-        </>
+      <p role="status">{notice}</p>
+      {!busy && data?.source === 'public' && !pages && <a href="/auth/login">Owner sign-in</a>}
+      {!busy && (
+        <button
+          className="album-action"
+          onClick={() => refresh(data?.source === 'local' || data?.source === 'drive')}
+        >
+          <RefreshCw />
+          {data?.source === 'local' || data?.source === 'drive' ? 'Sync library' : 'Try again'}
+        </button>
       )}
     </div>
   )

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Song } from '../shared/music'
-import { firstMix, load, save } from './client'
+import { firstMix, load, save, publicOrigin } from './client'
 
 type Session = { order: string[]; current: string; position: number }
-function initial(songs: Song[]) {
-  const saved = load<Session | null>('session', null)
+function initial(songs: Song[], scope: string) {
+  const saved = load<Session | null>(scope + 'session', null)
   const lookup = new Map(songs.map((s) => [s.id, s]))
   const order = saved?.order.map((id) => lookup.get(id)).filter((s): s is Song => !!s)
   const active = order?.find((t) => t.id === saved?.current)
@@ -17,8 +17,9 @@ function initial(songs: Song[]) {
   const mix = firstMix(songs)
   return { order: mix, current: mix[0], position: 0 }
 }
-export function usePlayer(songs: Song[]) {
-  const [state, set] = useState(() => initial(songs))
+export function usePlayer(songs: Song[], published: boolean) {
+  const scope = published ? 'public.' : ''
+  const [state, set] = useState(() => initial(songs, scope))
   const { order, current: s } = state
   const index = order.findIndex((t) => t.id === s.id)
   const [audio] = useState(() => {
@@ -32,9 +33,12 @@ export function usePlayer(songs: Song[]) {
     [repeat, repeatSet] = useState(false)
   const [shuffle, shuffleSet] = useState(false)
   const before = useRef<Song[]>([])
-  const [likes, setLikes] = useState(() => load<string[]>('likes', []))
+  const [likes, setLikes] = useState(() => load<string[]>(scope + 'likes', []))
   const lastWrite = useRef(0)
-  const source = (song: Song) => location.origin + '/api/audio/' + song.id
+  const audioRoot = published
+    ? (publicOrigin || location.origin) + '/api/public/audio/'
+    : location.origin + '/api/audio/'
+  const source = (song: Song) => audioRoot + song.id
   function prepare(song: Song, pos = 0) {
     if (audio.src !== source(song) || audio.error) audio.src = source(song)
     audio.currentTime = pos
@@ -42,7 +46,7 @@ export function usePlayer(songs: Song[]) {
   function play() {
     setError('')
     audio.play().catch((err) => {
-      if (err.name !== 'AbortError') setError('Playback failed. Check your connection or sign in again.')
+      if (err.name !== 'AbortError') setError('Playback failed. Check your connection and try again.')
     })
   }
   function select(song: Song, queue?: Song[]) {
@@ -79,7 +83,7 @@ export function usePlayer(songs: Song[]) {
   }
   function like() {
     const l = likes.includes(s.id) ? likes.filter((id) => id !== s.id) : likes.concat(s.id)
-    save('likes', l)
+    save(scope + 'likes', l)
     setLikes(l)
   }
   function toggleShuffle() {
@@ -147,7 +151,11 @@ export function usePlayer(songs: Song[]) {
   useEffect(() => {
     function write() {
       if (audio.src === source(s))
-        save('session', { current: s.id, order: order.map((t) => t.id), position: audio.currentTime })
+        save(scope + 'session', {
+          current: s.id,
+          order: order.map((t) => t.id),
+          position: audio.currentTime,
+        })
     }
     audio.ontimeupdate = () => {
       setElapsed(audio.currentTime)

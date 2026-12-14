@@ -369,54 +369,16 @@ input {
     transition: none !important;
   }
 }
-#noir-player .share-panel {
-  max-width: 460px;
-  margin: 6% auto 0;
-  padding: 6px;
-  --sz: 17px;
-}
-#noir-player .share-panel > svg {
+#noir-player .owner-link {
   color: var(--gold);
-  width: 32px;
-  height: 32px;
+  text-decoration: none;
+  padding: 10px 0;
 }
-#noir-player .share-panel h2 {
-  font: 400 33px/1.05 var(--serif);
-  margin: 18px 0 12px;
+#noir-player .owner-link:hover {
+  text-decoration: underline;
 }
-#noir-player .share-panel p {
-  color: var(--dull);
-  font-size: 15px;
-  line-height: 1.55;
-  margin-bottom: 20px;
-}
-#noir-player .share-panel input {
-  background: #ffffff09;
-  width: 100%;
-  padding: 15px 12px;
-  border-radius: 12px;
-  color: var(--ink);
-  font-size: 16px;
-  margin-bottom: 10px;
-}
-#noir-player .share-panel > div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-#noir-player .share-panel button {
-  gap: 7px;
-  min-height: 44px;
-}
-#noir-player .share-panel button:disabled {
-  opacity: 0.6;
-}
-#noir-player .share-panel [role='status'] {
-  font-size: 14px;
-  color: var(--gold);
-}
-#noir-player .share-sheet {
-  height: auto;
-  max-height: 85dvh;
+@media (max-width: 375px) {
+  #noir-player .caption {
+    letter-spacing: 0.13em;
+  }
 }

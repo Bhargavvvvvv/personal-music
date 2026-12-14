@@ -164,6 +164,32 @@ export async function library(env: Env) {
     .map((t) => ({ id: t.id, meta: JSON.parse(t.metadata!), version: t.version }))
   return catalog(tracks, 'drive', results.filter((t) => t.failed).length, pending)
 }
+// Public results use independent identifiers and never include owner-only data.
+export async function publicLibrary(env: Env) {
+  const { results } = await env.DB.prepare(
+    'SELECT public_id AS id, metadata FROM tracks WHERE public_id IS NOT NULL AND metadata IS NOT NULL',
+  ).all<{ id: string; metadata: string }>()
+  return catalog(
+    results.map(({ id, metadata }) => ({
+      id,
+      meta: JSON.parse(metadata),
+      version: id,
+    })),
+    'public',
+  )
+}
+export async function publishedFile(env: Env, publicId: string) {
+  const file = await env.DB.prepare('SELECT * FROM tracks WHERE public_id=? AND metadata IS NOT NULL')
+    .bind(publicId)
+    .first<FileRow>()
+  if (!file) return null
+  // A replacement may already exist on Drive, before the next owner sync.
+  const current = (await (await drive(env, '/' + file.id + '?fields=version,trashed')).json()) as {
+    version: string
+    trashed: boolean
+  }
+  return !current.trashed && current.version === file.version ? file : null
+}
 export async function fileFor(env: Env, id: string) {
   return env.DB.prepare('SELECT * FROM tracks WHERE id=?').bind(id).first<FileRow>()
 }

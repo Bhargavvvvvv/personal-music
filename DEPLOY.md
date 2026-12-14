@@ -1,8 +1,10 @@
-# Private cloud setup
+# Public player and private library management
 
-The cloud player works independently of the local server. The sign-in page is public. The owner signs in with one verified Google email address. A separate listening link grants read-only guest access to the catalog, covers and audio. Keep the Drive folder restricted and share only that folder with a dedicated Viewer service account. Cloudflare processes the stream and stores metadata and hashed session IDs in D1. No music files are uploaded to GitHub or stored in D1.
+Cloudflare Pages serves the public player. The Worker also serves the app and offers owner sign-in at `/auth/login`. Both homepages let signed-out visitors play all published songs. The Worker checks each public media request against a random publication ID and the indexed Drive version. Only the owner can sync, index files or browse the complete library. Old guest invitations are retired.
 
-Use a Cloudflare personal account and a Google Cloud project with the Drive API enabled. Check the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) and [Drive API quotas](https://developers.google.com/workspace/drive/api/guides/quotas) before deployment. This is a personal-use design. Hosting, account quotas and mobile data availability can affect playback.
+Keep the Drive folder restricted and share only that folder with a dedicated Viewer service account. Cloudflare processes the stream and stores metadata, publication IDs and hashed session IDs in D1. Music stays in Drive. Anyone can save a published FLAC including its embedded metadata and cover.
+
+Use a Cloudflare personal account and a Google Cloud project with the Drive API enabled. Check the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) and [Drive API quotas](https://developers.google.com/workspace/drive/api/guides/quotas) before deployment. Public traffic consumes account quotas. Playback can stop when limits are reached.
 
 ## 1. Prepare Cloudflare
 
@@ -36,7 +38,7 @@ In the [Cloudflare dashboard](https://dash.cloudflare.com/), select Workers & Pa
 
 | Secret | Value |
 | --- | --- |
-| `OWNER_EMAIL` | Exact verified email of the single permitted listener |
+| `OWNER_EMAIL` | Exact verified email of the library owner |
 | `GOOGLE_CLIENT_ID` | Web application client ID |
 | `GOOGLE_CLIENT_SECRET` | Web application client secret |
 | `DRIVE_FOLDER_ID` | Characters after `/folders/` in the Music folder URL, excluding query parameters |
@@ -50,22 +52,45 @@ npx wrangler secret put DRIVE_SERVICE_ACCOUNT --config wrangler.production.jsonc
 
 The Worker parses the JSON object once. Do not surround it with extra quotation marks. Revoke a leaked key immediately and rotate keys when necessary. Use the same Worker name for future deployments.
 
-## 4. Verify
+## 4. Index the library
 
 1. Visit the Worker URL in a private browser window. An unauthenticated request to `/api/library` should return 401. A different Google account must be denied.
-2. Sign in as the owner and select **Sync library**. Leave the tab open for the initial indexing pass. If interrupted, reload to continue. Only files ending in .flac under the shared folder are listed. Embedded JPEG, PNG or WebP covers are read directly from the FLAC metadata.
+2. Open `/auth/login` on the Worker. Sign in as the owner and select **Sync library**. Leave the tab open for the initial indexing pass. If interrupted, reload to continue. Only files ending in .flac under the shared folder are listed. Embedded JPEG, PNG or WebP covers are read directly from the FLAC metadata.
 3. Test a track, seek and change albums. Open the hosted address on your phone over mobile data and try playback with the computer asleep. Check background playback on the actual device.
 4. After adding, deleting or replacing files, use Library's refresh button. A changed catalog reloads the player. Sync is manual. For a deeply nested library, keep the collection under 36 paginated Drive listing requests per sync.
 5. To sign out, open Library and select Sign out. Browser sessions last up to 14 days. When changing owners, invalidate existing sessions by running `DELETE FROM sessions` in the D1 console.
 
 Run `npm run deploy` to publish a later build. Database migrations must be applied separately when new migrations are introduced. The local folder server is never part of the Worker bundle.
 
-## Optional guest listening
 
-Apply the 0002 migration and configure a separate high-entropy secret named `LISTENING_KEY` on the Worker. For a fresh install you can generate it without printing it to the terminal.
+## 5. Publish selected tracks
 
-```sh
-openssl rand -hex 32 | npx wrangler secret put LISTENING_KEY --config wrangler.production.jsonc
+After each sync, review the indexed files in the Cloudflare D1 console for `ttpd-catalog`. Each track starts private. Use the actual ID and version of each approved file in the update. Only publish music and artwork you have permission to share.
+
+```sql
+SELECT id, version, name, public_id IS NOT NULL AS published
+FROM tracks WHERE metadata IS NOT NULL ORDER BY name;
+
+UPDATE tracks SET public_id = lower(hex(randomblob(16)))
+WHERE id = 'approved-track-id' AND version = 'approved-version'
+  AND metadata IS NOT NULL AND public_id IS NULL;
 ```
 
-Changing this secret invalidates all links and guest cookies. Keep it independent of the Drive and OAuth secrets. Sign in as owner to manage the one active listening link. Invitations are exchanged for short-lived guest cookies and are never placed in the audio URL. Guests share the owner's Drive and Cloudflare usage quotas. Revoke the link from the player to stop further guest requests.
+To stop new requests for one track, run the following query with its Drive ID. Existing downloads and buffered audio may still play.
+
+```sql
+UPDATE tracks SET public_id = NULL WHERE id = 'track-to-withdraw';
+```
+
+Syncing a changed version clears publication for that track. A removed file leaves the catalog on sync. Visit the Worker with `?preview` to see the signed-out catalog while signed in.
+
+## 6. Deploy the public address
+
+This project uses [ttpd.pages.dev](https://ttpd.pages.dev/) and [the Worker](https://ttpd-noir.b31461668.workers.dev/). For a different installation, create a Pages project in Cloudflare. Match its project name in the `deploy:pages` script and its exact HTTPS origin in `worker/index.ts`. Set the Worker origin in `src/client.ts` and `public/_headers`. Keep credentials on the Worker only.
+
+```sh
+npm run deploy
+npm run deploy:pages
+```
+
+The Pages command uses a static upload of `dist`. Wrangler may log that it ignores the Worker configuration during the Pages upload. Test both sites in a private window. Check that the library only lists published tracks, covers load, playback and seeking work, and sync is unavailable. The two sites keep separate browser favourites and playback positions.
