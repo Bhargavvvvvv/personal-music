@@ -1,6 +1,6 @@
 # Private cloud setup
 
-The cloud player works independently of the local server. The sign-in page is public. The catalog, covers and audio require a session for one verified Google email address. Keep the Drive folder restricted and share only that folder with a dedicated Viewer service account. Cloudflare processes the stream and stores metadata and hashed session IDs in D1. No music files are uploaded to GitHub or stored in D1.
+The cloud player works independently of the local server. The sign-in page is public. The owner signs in with one verified Google email address. A separate listening link grants read-only guest access to the catalog, covers and audio. Keep the Drive folder restricted and share only that folder with a dedicated Viewer service account. Cloudflare processes the stream and stores metadata and hashed session IDs in D1. No music files are uploaded to GitHub or stored in D1.
 
 Use a Cloudflare personal account and a Google Cloud project with the Drive API enabled. Check the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) and [Drive API quotas](https://developers.google.com/workspace/drive/api/guides/quotas) before deployment. This is a personal-use design. Hosting, account quotas and mobile data availability can affect playback.
 
@@ -59,3 +59,13 @@ The Worker parses the JSON object once. Do not surround it with extra quotation 
 5. To sign out, open Library and select Sign out. Browser sessions last up to 14 days. When changing owners, invalidate existing sessions by running `DELETE FROM sessions` in the D1 console.
 
 Run `npm run deploy` to publish a later build. Database migrations must be applied separately when new migrations are introduced. The local folder server is never part of the Worker bundle.
+
+## Optional guest listening
+
+Apply the 0002 migration and configure a separate high-entropy secret named `LISTENING_KEY` on the Worker. For a fresh install you can generate it without printing it to the terminal.
+
+```sh
+openssl rand -hex 32 | npx wrangler secret put LISTENING_KEY --config wrangler.production.jsonc
+```
+
+Changing this secret invalidates all links and guest cookies. Keep it independent of the Drive and OAuth secrets. Sign in as owner to manage the one active listening link. Invitations are exchanged for short-lived guest cookies and are never placed in the audio URL. Guests share the owner's Drive and Cloudflare usage quotas. Revoke the link from the player to stop further guest requests.

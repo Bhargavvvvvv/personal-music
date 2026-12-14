@@ -28,6 +28,12 @@ Open [the local player](http://127.0.0.1:4313). The local server listens on this
 - The cover and play control use quartic superellipse corners. CSS handles browsers with native support. A sampled mask matches the G3 joins on other browsers.
 - Add the hosted URL to your phone's home screen for standalone mode. Playback requires network access.
 
+## Share a listening link
+
+On the hosted player, sign in as the owner and tap the chain icon in the header. Choose **Create listening link** if needed, then **Copy link**. Share that full address, including the fragment. Visitors can play all indexed tracks without a Google account. The invitation includes future additions to the library. It can be forwarded, and listeners can save the original audio, so share only music you have permission to distribute.
+
+The address bar clears the invitation after it opens. The browser has guest access for 24 hours, then the listener can reopen the same link. **Revoke link** stops new requests from that link and its guests, including previously opened sessions. Audio already buffered or saved is unaffected. Creating another link never restores the old one.
+
 ## Host it while the computer is off
 
 See [Cloud setup](DEPLOY.md). A single Cloudflare Worker serves the built app and the authenticated API on the same origin. It uses D1 for the index and session records. Music stays in a restricted Google Drive folder. Pushing this repository does not publish the app.

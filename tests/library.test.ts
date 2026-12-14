@@ -79,6 +79,7 @@ test('normal, suffix, open, clamped and unsatisfiable byte ranges', () => {
 function database() {
   const sql = new DatabaseSync(':memory:')
   sql.exec(readFileSync('migrations/0001_library.sql', 'utf8'))
+  sql.exec(readFileSync('migrations/0002_listening.sql', 'utf8'))
   return {
     prepare(query: string) {
       const stmt = sql.prepare(query)
@@ -105,6 +106,7 @@ test('owner-only sign-in, nested Drive indexing, range playback, cover, resync a
   })
   const env: Env = {
     DB: database(),
+    LISTENING_KEY: 'test-invitation-secret',
     OWNER_EMAIL: 'owner@example.test',
     GOOGLE_CLIENT_ID: 'test',
     GOOGLE_CLIENT_SECRET: 'fake',
@@ -188,6 +190,50 @@ test('owner-only sign-in, nested Drive indexing, range playback, cover, resync a
   assert.deepEqual([...new Uint8Array(await art.arrayBuffer())], [255, 216, 255, 217])
   assert.equal((await request('/api/audio/unique', 'GET', { Range: 'bytes=90000-' })).status, 416)
   assert.deepEqual((await (await request('/api/sync', 'POST')).json()).pending, [])
+
+  await t.test('Guest link is read only and revocation also invalidates existing cookies', async () => {
+    const owner = cookie
+    assert.equal((await (await request('/api/sharing')).json()).link, null)
+    assert.equal(
+      (await request('/api/sharing/enable', 'POST', { Origin: 'https://other.example' })).status,
+      403,
+    )
+    const token = (await (await request('/api/sharing/enable', 'POST')).json()).link
+    assert.equal(token.length, 43)
+    assert.equal((await (await request('/api/sharing')).json()).link, token)
+    cookie = ''
+    const join = (value: string) => request('/api/listen', 'POST', { 'X-Listening-Link': value })
+    assert.equal((await join('x'.repeat(43))).status, 403)
+    assert.equal((await request('/api/sharing')).status, 401)
+    const access = await join(token)
+    assert.equal(access.status, 204)
+    cookie = access.headers.get('Set-Cookie')!.split(';')[0]
+    assert.ok(cookie.startsWith('__Host-guest='))
+    assert.equal(cookie.includes(token), false)
+    const catalog = await (await request('/api/library')).json()
+    assert.equal(catalog.guest, true)
+    assert.deepEqual(catalog.pending, [])
+    assert.equal(catalog.songs[0].title, 'Été')
+    const audio = await request('/api/audio/unique', 'GET', { Range: 'bytes=0-3' })
+    assert.equal(audio.status, 206)
+    assert.equal(await audio.text(), 'fLaC')
+    assert.equal((await request('/api/art/unique')).status, 200)
+    assert.equal((await request('/api/sharing')).status, 403)
+    for (const action of ['sharing/enable', 'sharing/revoke', 'sync', 'index/unique']) {
+      assert.equal((await request('/api/' + action, 'POST')).status, 403)
+    }
+    const guest = cookie
+    cookie = owner
+    assert.equal((await request('/api/sharing/revoke', 'POST')).status, 200)
+    cookie = guest
+    assert.equal((await request('/api/audio/unique')).status, 401)
+    assert.equal((await join(token)).status, 403)
+    cookie = owner
+    assert.notEqual((await (await request('/api/sharing/enable', 'POST')).json()).link, token)
+    cookie = guest
+    assert.equal((await request('/api/library')).status, 401)
+    cookie = owner
+  })
   version = '2'
   assert.deepEqual((await (await request('/api/sync', 'POST')).json()).pending, ['unique'])
   removed = true

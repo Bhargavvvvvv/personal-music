@@ -1,6 +1,6 @@
 import type { Library, Song } from '../shared/music'
 export class SignIn extends Error {}
-async function request<T>(path: string, post = false): Promise<T> {
+export async function request<T>(path: string, post = false): Promise<T> {
   const res = await fetch('/api/' + path, { method: post ? 'POST' : 'GET', headers: { 'X-TTPD': '1' } })
   if (res.status === 401) throw new SignIn()
   if (!res.ok) {
@@ -53,4 +53,18 @@ export function firstMix(songs: Song[]) {
     return track ? [track] : []
   })
   return featured.concat(songs.filter((song) => !featured.includes(song)))
+}
+
+export class InvalidInvitation extends Error {}
+export async function acceptLink() {
+  if (!location.hash.startsWith('#listen=')) return
+  const token = location.hash.slice(8)
+  if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) throw new InvalidInvitation()
+  const result = await fetch('/api/listen', {
+    method: 'POST',
+    headers: { 'X-TTPD': '1', 'X-Listening-Link': token },
+  })
+  if (result.status === 403) throw new InvalidInvitation()
+  if (!result.ok) throw Error('Could not open this listening link. Please try again.')
+  history.replaceState(null, '', '/')
 }

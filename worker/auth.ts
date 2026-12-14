@@ -2,6 +2,7 @@ import type { D1Database } from '@cloudflare/workers-types'
 
 export type Env = {
   DB: D1Database
+  LISTENING_KEY: string
   OWNER_EMAIL: string
   GOOGLE_CLIENT_ID: string
   GOOGLE_CLIENT_SECRET: string
@@ -17,14 +18,14 @@ export const base64 = (b: ArrayBuffer) =>
     .replace(/=+$/, '')
 const hash = async (value: string) =>
   base64(await crypto.subtle.digest('SHA-256', encoder.encode(value)))
-const random = () => base64(crypto.getRandomValues(new Uint8Array(32)).buffer)
-const get = (r: Request, k: string) =>
+export const random = () => base64(crypto.getRandomValues(new Uint8Array(32)).buffer)
+export const get = (r: Request, k: string) =>
   r.headers
     .get('Cookie')
     ?.split(/;\s*/)
     .find((c) => c.startsWith('__Host-' + k + '='))
     ?.split('=')[1]
-const cookie = (key: string, value: string, ttl: number) =>
+export const cookie = (key: string, value: string, ttl: number) =>
   '__Host-' + key + '=' + value + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + ttl
 const redirect = (location: string, key: string, value = '', ttl = 0) =>
   new Response(null, {
@@ -100,6 +101,7 @@ export async function auth(request: Request, env: Env) {
   ])
   const res = redirect('/', 'session', id, seconds)
   res.headers.append('Set-Cookie', cookie('flow', '', 0))
+  res.headers.append('Set-Cookie', cookie('guest', '', 0))
   return res
 }
 export async function session(request: Request, env: Env) {
@@ -112,10 +114,10 @@ export async function session(request: Request, env: Env) {
     ? key
     : null
 }
-export async function logout(key: string, env: Env) {
-  await env.DB.prepare('DELETE FROM sessions WHERE hash=?').bind(key).run()
-  return Response.json(
-    { ok: true },
-    { headers: { 'Set-Cookie': cookie('session', '', 0), 'Cache-Control': 'no-store' } },
-  )
+export async function logout(key: string | null, env: Env) {
+  if (key) await env.DB.prepare('DELETE FROM sessions WHERE hash=?').bind(key).run()
+  const res = Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } })
+  res.headers.append('Set-Cookie', cookie('session', '', 0))
+  res.headers.append('Set-Cookie', cookie('guest', '', 0))
+  return res
 }

@@ -14,7 +14,13 @@ export type Metadata = {
   picture?: Picture
 }
 export type Song = Omit<Metadata, 'picture'> & { id: string; cover: string | null }
-export type Library = { songs: Song[]; skipped: number; source: 'local' | 'drive'; pending: string[] }
+export type Library = {
+  guest?: boolean
+  songs: Song[]
+  skipped: number
+  source: 'local' | 'drive'
+  pending: string[]
+}
 export type Indexed = { id: string; meta: Metadata; version: string }
 export function catalog(
   items: Indexed[],

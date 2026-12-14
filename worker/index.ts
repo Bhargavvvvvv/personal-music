@@ -1,3 +1,4 @@
+import { join, listener, manage } from './listening'
 import { auth, logout, session, type Env } from './auth'
 import { fileFor, indexFile, library, media, scan, ServiceError } from './drive'
 function json(value: unknown, status = 200) {
@@ -20,17 +21,33 @@ export default {
       )
         return json({ error: 'Private cloud setup is incomplete. Check the Worker bindings.' }, 503)
       if (pathname.startsWith('/auth/') && req.method === 'GET') return await auth(req, env)
-      const key = await session(req, env)
-      if (!key) return json({ error: 'Please sign in.' }, 401)
       const post = req.method === 'POST'
       if (post && (req.headers.get('Origin') !== origin || req.headers.get('X-TTPD') !== '1'))
         return json({ error: 'Request blocked.' }, 403)
+      const key = await session(req, env)
+      if (post && pathname === '/api/listen')
+        return key ? new Response(null, { status: 204 }) : await join(req, env)
       if (post && pathname === '/api/logout') return await logout(key, env)
+      if (!key) {
+        if (!(await listener(req, env))) return json({ error: 'Please sign in.' }, 401)
+        const readOnly =
+          (req.method === 'GET' && pathname === '/api/library') ||
+          (['GET', 'HEAD'].includes(req.method) && /^\/api\/(audio|art)\/[a-zA-Z0-9_-]+$/.test(pathname))
+        if (!readOnly) return json({ error: 'Owner access required.' }, 403)
+      }
+      if (key) {
+        if (req.method === 'GET' && pathname === '/api/sharing') return await manage(env, 'status')
+        if (post && pathname === '/api/sharing/enable') return await manage(env, 'enable')
+        if (post && pathname === '/api/sharing/revoke') return await manage(env, 'revoke')
+      }
       if (post && pathname === '/api/sync') {
         await scan(env)
         return json(await library(env))
       }
-      if (req.method === 'GET' && pathname === '/api/library') return json(await library(env))
+      if (req.method === 'GET' && pathname === '/api/library') {
+        const data = await library(env)
+        return json(key ? data : { ...data, guest: true, pending: [], skipped: 0 })
+      }
       const match = /^\/api\/(art|audio|index)\/([a-zA-Z0-9_-]+)$/.exec(pathname)
       if (match) {
         const [, op, id] = match
