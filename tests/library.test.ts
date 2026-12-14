@@ -112,6 +112,7 @@ test('owner-only sign-in, nested Drive indexing, range playback, cover, resync a
     DRIVE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'test@example.test', private_key: key }),
   }
   const bytes = fixture()
+  let downloadAttempts = 0
   let email = 'someone@example.test',
     removed = false,
     version = '1'
@@ -136,6 +137,7 @@ test('owner-only sign-in, nested Drive indexing, range playback, cover, resync a
       })
     }
     assert.equal(u.pathname, '/drive/v3/files/unique')
+    if (++downloadAttempts === 1) return new Response(null, { status: 500 })
     const r = byteRange(headers.get('Range'), bytes.length)!
     return new Response(bytes.slice(r.start, r.end + 1), {
       status: 206,

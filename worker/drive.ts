@@ -63,15 +63,22 @@ async function getToken(env: Env) {
 async function drive(env: Env, path: string, range?: string) {
   const headers = new Headers({ Authorization: 'Bearer ' + (await getToken(env)) })
   if (range) headers.set('Range', range)
-  const res = await fetch('https://www.googleapis.com/drive/v3/files' + path, { headers })
-  if (!res.ok) {
+  // Retry only transient failures, before sending any bytes to the player.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch('https://www.googleapis.com/drive/v3/files' + path, { headers })
+    if (res.ok) return res
     await res.body?.cancel()
+    if (res.status === 429 || res.status >= 500) {
+      if (attempt === 2) break
+      await new Promise((resolve) => setTimeout(resolve, 750 * 2 ** attempt + Math.random() * 250))
+      continue
+    }
     if (res.status === 401) cached = undefined
     throw new ServiceError(
       'Drive request failed (' + res.status + '). Check folder sharing and sync again.',
     )
   }
-  return res
+  throw new ServiceError('Google Drive is temporarily unavailable. Try again in a minute.')
 }
 export async function readSpan(env: Env, file: FileRow, start: number, end: number) {
   const res = await drive(env, '/' + file.id + '?alt=media', 'bytes=' + start + '-' + end)
